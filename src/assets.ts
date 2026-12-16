@@ -36,6 +36,8 @@ export interface Asset {
   ver: number;
   ms: number;
   fields: Map<number, HTMLCanvasElement>;
+  /** mapa květ/stonek (lokální tloušťka) pro stejná uzavření jako fields */
+  parts: Map<number, HTMLCanvasElement>;
   /** jen v této relaci: zdrojový obrázek pro přepočet extrakce */
   source?: { bitmap: ImageBitmap; opts: ExtractOpts; url: string };
   /** canvas masky tahu (náhled, ořez, guma) */
@@ -106,7 +108,7 @@ export class Assets {
   private fromResult(id: string, name: string, kind: 'preset' | 'custom', r: ExtractResult, prev?: Asset): Asset {
     return {
       id, name, kind, w: r.w, h: r.h, line: r.line, baseArea: r.baseArea, paths: r.paths, strokeW: r.strokeW,
-      mode: r.mode, srcRect: r.srcRect, ver: (prev?.ver || 0) + 1, ms: r.ms, fields: new Map(), source: prev?.source,
+      mode: r.mode, srcRect: r.srcRect, ver: (prev?.ver || 0) + 1, ms: r.ms, fields: new Map(), parts: new Map(), source: prev?.source,
     };
   }
 
@@ -163,9 +165,13 @@ export class Assets {
           const cv = document.createElement('canvas');
           cv.width = r.w; cv.height = r.h;
           cv.getContext('2d')!.putImageData(new ImageData(r.field as Uint8ClampedArray<ArrayBuffer>, r.w, r.h), 0, 0);
+          const pc = document.createElement('canvas');
+          pc.width = r.w; pc.height = r.h;
+          pc.getContext('2d')!.putImageData(new ImageData(r.part as Uint8ClampedArray<ArrayBuffer>, r.w, r.h), 0, 0);
           // drž jen pár verzí uzavření v paměti
-          if (cur.fields.size > 3) cur.fields.delete(cur.fields.keys().next().value!);
+          if (cur.fields.size > 3) { const k0 = cur.fields.keys().next().value!; cur.fields.delete(k0); cur.parts.delete(k0); }
           cur.fields.set(c, cv);
+          cur.parts.set(c, pc);
           this.onChange();
         })
         .catch(e => { this.fieldPending.delete(key); console.warn(e); });
@@ -173,6 +179,14 @@ export class Assets {
     // dočasně použij nejbližší hotové pole
     let best: HTMLCanvasElement | null = null, bd = Infinity;
     for (const [k, v] of a.fields) if (Math.abs(k - c) < bd) { bd = Math.abs(k - c); best = v; }
+    return best;
+  }
+
+  /** mapa květ/stonek ke stejnému poli, jaké vrátí field() */
+  part(a: Asset, closing: number): HTMLCanvasElement | null {
+    const c = Math.round(closing);
+    let best: HTMLCanvasElement | null = null, bd = Infinity;
+    for (const [k, v] of a.parts) if (Math.abs(k - c) < bd) { bd = Math.abs(k - c); best = v; }
     return best;
   }
 

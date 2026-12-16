@@ -37,6 +37,8 @@ export interface FieldResult {
   h: number;
   /** RGBA: R = plocha SDF, G = linka SDF, B = vzdálenost od tahů (daleko), A = 255 */
   field: Uint8ClampedArray;
+  /** RGBA šedá: lokální tloušťka tvaru 0..1 (květ = tlustý, stonek a listy = tenké) */
+  part: Uint8ClampedArray;
   ms: number;
 }
 

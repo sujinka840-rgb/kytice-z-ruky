@@ -193,7 +193,7 @@ vec4 style(vec2 p){
   vec2 q = warpP(p) - vec2(-.6, .8)*u_shift*u_px;
   float s = 120.*u_px;
   vec2 w = (vec2(fbm(q/s + u_seed), fbm(q/s + u_seed + 5.2)) - .5) * u_wobble * 46. * u_px;
-  float d = sdArea(q + w) + u_expand*u_px;
+  float d = sdAreaX(q + w) + u_expand*u_px;
   float B = u_blur*u_px;
   float a = smoothstep(-B, B*.3, d) * bloomMask(q);
   float rim = exp(-pow((d + B*.15)/(B*.22 + 2.*u_px), 2.)) * u_edge;

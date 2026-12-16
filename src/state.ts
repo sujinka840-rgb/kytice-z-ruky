@@ -52,7 +52,9 @@ export const ANIM_DEFS: ParamDef[] = [
   { key: 'pause', label: 'Pauza mezi tahy', type: 'range', min: 0, max: 600, step: 10, def: 60, unit: 'ms', group: 'Kreslení', noVary: true },
   { key: 'bloomDur', label: 'Rozkvět', type: 'range', min: 0, max: 10, step: 0.1, def: 2.4, unit: 's', group: 'Kreslení', noVary: true },
   { key: 'idle', label: 'Dýchání (idle)', type: 'range', min: 0, max: 1, step: 0.01, def: 0.3, pct: true, group: 'Pohyb' },
-  { key: 'interact', label: 'Reakce na myš', type: 'range', min: 0, max: 1, step: 0.01, def: 0.6, pct: true, group: 'Pohyb' },
+  { key: 'interact', label: 'Reakce na myš', type: 'range', min: 0, max: 2, step: 0.01, def: 1, pct: true, group: 'Myš' },
+  { key: 'mouseMode', label: 'Efekt kurzoru', type: 'choice', options: [{ v: 'ripple', label: 'Vlnění' }, { v: 'pixel', label: 'Rozpixelování' }, { v: 'blur', label: 'Rozmazání' }, { v: 'shatter', label: 'Rozpad' }], def: 'ripple', group: 'Myš' },
+  { key: 'mouseR', label: 'Velikost oblasti', type: 'range', min: 40, max: 600, step: 1, def: 200, unit: 'px', group: 'Myš' },
 ];
 
 export const WISH_FONTS = [
@@ -76,6 +78,13 @@ export const WISH_DEFS: ParamDef[] = [
   { key: 'start', label: 'Začátek animace', type: 'range', min: 0, max: 1, step: 0.01, def: 0.35, pct: true, noVary: true },
   { key: 'dur', label: 'Délka animace', type: 'range', min: 0.2, max: 8, step: 0.1, def: 1.6, unit: 's', noVary: true },
   { key: 'fx', label: 'Efekty i na text', type: 'bool', def: false, noVary: true },
+  { key: 'sigOn', label: 'Podpis v rohu', type: 'bool', def: true, group: 'Podpis', noVary: true },
+  { key: 'sigFrom', label: 'Od', type: 'text', def: '', maxLength: 40, group: 'Podpis' },
+  { key: 'sigTo', label: 'Pro', type: 'text', def: '', maxLength: 40, group: 'Podpis' },
+  { key: 'sigCorner', label: 'Roh', type: 'choice', options: [{ v: 'bl', label: 'Vlevo dole' }, { v: 'br', label: 'Vpravo dole' }, { v: 'tl', label: 'Vlevo nahoře' }, { v: 'tr', label: 'Vpravo nahoře' }], def: 'bl', group: 'Podpis', noVary: true },
+  { key: 'sigSize', label: 'Velikost', type: 'range', min: 8, max: 40, step: 0.5, def: 15, unit: 'px', group: 'Podpis', noVary: true },
+  { key: 'sigAutoC', label: 'Barva podle podkladu', type: 'bool', def: true, group: 'Podpis', noVary: true },
+  { key: 'sigColor', label: 'Vlastní barva', type: 'color', def: '#e9e6df', group: 'Podpis', noVary: true },
 ];
 
 function layerDefault(kind: LayerKind, style: string, extra: Partial<LayerState> = {}): LayerState {

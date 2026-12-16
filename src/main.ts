@@ -30,7 +30,7 @@ let playStart = -1;
 let timeline: Timeline | null = null;
 let dirty = true;
 let draftUntil = 0;
-const mouse = { x: -1e4, y: -1e4, amp: 0 };
+const mouse = { x: -1e4, y: -1e4, amp: 0, inside: false };
 let lastInput = performance.now();
 
 // ---------- toast ----------
@@ -292,7 +292,8 @@ function loop() {
   const busy = dirty || at !== Infinity || mouse.amp > 0.02 || t < draftUntil;
   if (t - lastFrame < (busy ? 15 : 32)) return;
   lastFrame = t;
-  mouse.amp *= 0.96;
+  // doznívání; dokud je kurzor nad plátnem (mimo editor), efekt pod ním zůstává aspoň slabě
+  mouse.amp = Math.max(mouse.amp * 0.975, mouse.inside && mode !== 'edit' ? 0.45 : 0);
   const s = store.get();
   const { W, H } = renderSize();
   if (glCanvas.width !== W || glCanvas.height !== H) { glCanvas.width = W; glCanvas.height = H; }
@@ -439,7 +440,9 @@ overlay.addEventListener('pointerdown', e => {
 overlay.addEventListener('pointermove', e => {
   const p = localPos(e);
   if (mode !== 'edit') {
-    if (Math.hypot(p.x - mouse.x, p.y - mouse.y) > 2) mouse.amp = Math.min(1, mouse.amp + 0.08);
+    const dm = Math.hypot(p.x - mouse.x, p.y - mouse.y);
+    mouse.amp = Math.min(1, mouse.amp + Math.min(0.3, 0.03 + dm * 0.02));
+    mouse.inside = true;
     mouse.x = p.x; mouse.y = p.y;
     lastInput = performance.now();
     return;
@@ -477,7 +480,7 @@ overlay.addEventListener('pointermove', e => {
 overlay.addEventListener('pointerup', () => {
   if (dragMode) { store.commit(); dragMode = ''; rebuild(); }
 });
-overlay.addEventListener('pointerleave', () => { hoverUid = null; hoverWish = false; });
+overlay.addEventListener('pointerleave', () => { hoverUid = null; hoverWish = false; mouse.inside = false; });
 
 // ---------- spodní pruh ----------
 function buildBar() {

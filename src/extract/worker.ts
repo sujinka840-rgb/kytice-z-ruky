@@ -346,7 +346,82 @@ function field(w: number, h: number, line: Mask, baseArea: Mask | null, closing:
     f[i * 4 + 2] = 255 - (lOut[i] / RF) * 255;
     f[i * 4 + 3] = 255;
   }
-  return { w, h, field: f, ms: performance.now() - t0 };
+  return { w, h, field: f, part: partMap(w, h, area), ms: performance.now() - t0 };
+}
+
+/**
+ * Rozpoznání květu vs. stonku a listů: „lokální tloušťka“ tvaru = poloměr největšího vepsaného kruhu,
+ * který bod obsahuje. Květ je tlustý, stonek a listy tenké. Výsledek normalizovaný 0..1 vůči nejtlustšímu místu
+ * (v shaderu se prahuje sliderem). Počítá se ve zmenšenině (~256 px) a zpět se rozšíří, aby pokryla i obrys.
+ */
+function partMap(w: number, h: number, area: Mask): Uint8ClampedArray {
+  const D = Math.max(w, h);
+  const q = Math.max(1, Math.ceil(D / 256));
+  const w2 = Math.ceil(w / q), h2 = Math.ceil(h / q);
+  const a2 = new Uint8Array(w2 * h2);
+  for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) {
+    let c = 0, t = 0;
+    for (let yy = y * q; yy < Math.min(h, y * q + q); yy++) for (let xx = x * q; xx < Math.min(w, x * q + q); xx++) { c += area[yy * w + xx]; t++; }
+    a2[y * w2 + x] = c * 2 >= t ? 1 : 0;
+  }
+  const d = edt(w2, h2, i => a2[i] === 0);
+  const T = new Float32Array(w2 * h2);
+  for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) {
+    const i = y * w2 + x, r = d[i];
+    if (r < 0.75) continue;
+    let isMax = true;
+    for (let dy = -1; dy <= 1 && isMax; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if ((dx || dy) && xx >= 0 && yy >= 0 && xx < w2 && yy < h2 && d[yy * w2 + xx] > r + 1e-3) { isMax = false; break; }
+    }
+    if (!isMax) continue;
+    const R = Math.ceil(r), r2 = (r + 0.5) * (r + 0.5);
+    for (let dy = -R; dy <= R; dy++) {
+      const yy = y + dy; if (yy < 0 || yy >= h2) continue;
+      for (let dx = -R; dx <= R; dx++) {
+        const xx = x + dx; if (xx < 0 || xx >= w2 || dx * dx + dy * dy > r2) continue;
+        const j = yy * w2 + xx; if (T[j] < r) T[j] = r;
+      }
+    }
+  }
+  let mx = 0;
+  for (let i = 0; i < T.length; i++) if (T[i] > mx) mx = T[i];
+  // vyhlazení uvnitř tvaru (normalizovaná konvoluce): drobné cípky okvětí u květu patří ke květu,
+  // dlouhý tenký stonek a listy zůstanou nízko
+  const M = new Float32Array(w2 * h2), GM = new Float32Array(w2 * h2);
+  for (let i = 0; i < w2 * h2; i++) { M[i] = a2[i]; GM[i] = a2[i] ? (mx > 0 ? T[i] / mx : 0) : 0; }
+  const sg = Math.max(2, Math.max(w2, h2) * 0.022);
+  const bM = gaussBlur(M, w2, h2, sg), bG = gaussBlur(GM, w2, h2, sg);
+  const G = new Float32Array(w2 * h2);
+  let gm = 0;
+  for (let i = 0; i < w2 * h2; i++) if (a2[i]) { G[i] = bG[i] / Math.max(bM[i], 1e-3); if (G[i] > gm) gm = G[i]; }
+  if (gm > 0) for (let i = 0; i < w2 * h2; i++) G[i] /= gm;
+  // mimo tvar: hladké pokračování (normalizovaná konvoluce ve dvou měřítkách) – rozšířená plocha
+  // i záře kolem květu dědí barvu květu, kolem stonku barvu stonku
+  const GM2 = new Float32Array(w2 * h2);
+  for (let i = 0; i < w2 * h2; i++) GM2[i] = a2[i] ? G[i] : 0;
+  const s1 = sg * 3, s2 = sg * 10;
+  const m1 = gaussBlur(M, w2, h2, s1), g1 = gaussBlur(GM2, w2, h2, s1);
+  const m2 = gaussBlur(M, w2, h2, s2), g2 = gaussBlur(GM2, w2, h2, s2);
+  for (let i = 0; i < w2 * h2; i++) {
+    if (a2[i]) continue;
+    const v2 = m2[i] > 1e-5 ? g2[i] / m2[i] : 0;
+    const v1 = m1[i] > 1e-5 ? g1[i] / m1[i] : v2;
+    const t = Math.min(1, m1[i] * 8);
+    G[i] = v1 * t + v2 * (1 - t);
+  }
+  const out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const fy = Math.min(h2 - 1, Math.max(0, (y + 0.5) / q - 0.5)), y0 = Math.floor(fy), y1 = Math.min(h2 - 1, y0 + 1), ty = fy - y0;
+    for (let x = 0; x < w; x++) {
+      const fx = Math.min(w2 - 1, Math.max(0, (x + 0.5) / q - 0.5)), x0 = Math.floor(fx), x1 = Math.min(w2 - 1, x0 + 1), tx = fx - x0;
+      const v = (G[y0 * w2 + x0] * (1 - tx) + G[y0 * w2 + x1] * tx) * (1 - ty) + (G[y1 * w2 + x0] * (1 - tx) + G[y1 * w2 + x1] * tx) * ty;
+      const k = (y * w + x) * 4;
+      out[k] = out[k + 1] = out[k + 2] = v * 255;
+      out[k + 3] = 255;
+    }
+  }
+  return out;
 }
 
 ctx.onmessage = (ev: MessageEvent<WorkerReq>) => {
@@ -366,7 +441,7 @@ ctx.onmessage = (ev: MessageEvent<WorkerReq>) => {
       res = r;
     } else {
       const r = field(q.w, q.h, q.line, q.baseArea, q.closing);
-      tr.push(r.field.buffer as ArrayBuffer);
+      tr.push(r.field.buffer as ArrayBuffer, r.part.buffer as ArrayBuffer);
       res = r;
     }
     const msg: WorkerRes = { id: q.id, ok: true, result: res };

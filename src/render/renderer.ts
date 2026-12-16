@@ -5,7 +5,7 @@ import { WISH_FONTS } from '../state';
 import type { Assets, Asset } from '../assets';
 import { COMMON, FX, styleOf } from '../layers/registry';
 import type { LayerKind, StyleDef, FxDef, LineGeom, DrawEnv } from '../layers/types';
-import { LAYER_PRELUDE, LAYER_MAIN, FX_PRELUDE, FX_MAIN, uniformDecls, NOISE } from '../layers/glsl';
+import { LAYER_PRELUDE, LAYER_MAIN, LAYER_MAIN_FX, FX_PRELUDE, FX_MAIN, uniformDecls, NOISE } from '../layers/glsl';
 import { AREA_GLSL } from '../layers/common';
 import { ParamDef, Params, hexToRgb } from '../schema';
 import { FIELD_RA, FIELD_RL, FIELD_RF } from '../extract/types';
@@ -29,7 +29,7 @@ export interface FrameIn {
 const BG_MAIN = `
 void main(){
   vec2 p = v_uv*u_res;
-  vec4 c = style(p);
+  vec4 c = style(fracWarp(p));
   c.rgb += (hash12(p + u_seed*13.7) - .5) * u_grain * .16 * c.a;
   float v = length((v_uv - .5)*vec2(u_res.x/u_res.y, 1.))*1.35;
   c.rgb *= 1. - u_vignette*smoothstep(.35, 1.1, v)*.75;
@@ -109,6 +109,9 @@ export class Renderer {
   private pyrB: FBO[] = [];
   private size = [0, 0];
   private fieldCv = document.createElement('canvas');
+  private partCv = document.createElement('canvas');
+  private partTex: Tex;
+  private hasPart = false;
   private lineCv = document.createElement('canvas');
   private textCv = document.createElement('canvas');
   private fieldTex: Tex;
@@ -132,6 +135,7 @@ export class Renderer {
   constructor(canvas: HTMLCanvasElement) {
     this.gl = new GL(canvas);
     this.fieldTex = this.gl.texture(1, 1);
+    this.partTex = this.gl.texture(1, 1);
     this.lineTex = this.gl.texture(1, 1);
     this.textTex = this.gl.texture(1, 1);
     this.auxTex = this.gl.texture(1, 1);
@@ -158,7 +162,7 @@ export class Renderer {
 
   private layerProg(kind: LayerKind, st: StyleDef): Prog {
     const defs = [...COMMON[kind], ...st.params];
-    const frag = LAYER_PRELUDE + uniformDecls(defs) + (kind === 'area' ? AREA_GLSL : '') + st.frag + (kind === 'bg' ? BG_MAIN : LAYER_MAIN);
+    const frag = LAYER_PRELUDE + uniformDecls(defs) + (kind === 'area' ? AREA_GLSL : '') + st.frag + (kind === 'bg' ? BG_MAIN : LAYER_MAIN_FX);
     return this.gl.program(kind + ':' + st.id, frag);
   }
   private fxProg(fx: FxDef): Prog {
@@ -170,7 +174,7 @@ export class Renderer {
     const { s, assets, W, H } = f;
     const closing = s.area.common.closing as number;
     const parts: string[] = [];
-    const items: { a: Asset; fo: FlowerObj; cv: HTMLCanvasElement }[] = [];
+    const items: { a: Asset; fo: FlowerObj; cv: HTMLCanvasElement; pc: HTMLCanvasElement | null }[] = [];
     let dsum = 0, dn = 0;
     for (const fo of s.flowers) {
       const a = assets.get(fo.src);
@@ -178,8 +182,9 @@ export class Renderer {
       dsum += Math.max(a.w, a.h) * ((fo.s * H) / a.h); dn++;
       const cv = assets.field(a, closing);
       if (!cv) continue;
-      items.push({ a, fo, cv });
-      parts.push(`${a.id}.${a.ver}.${cv.width}.${fo.x.toFixed(4)},${fo.y.toFixed(4)},${fo.rot.toFixed(4)},${fo.s.toFixed(4)}`);
+      const pc = assets.part(a, closing);
+      items.push({ a, fo, cv, pc });
+      parts.push(`${a.id}.${a.ver}.${cv.width}.${pc ? 'p' : ''}.${fo.x.toFixed(4)},${fo.y.toFixed(4)},${fo.rot.toFixed(4)},${fo.s.toFixed(4)}`);
     }
     this.dispMean = dn ? dsum / dn : 0.9 * H;
     const fs = Math.min(1, 1600 / Math.max(W, H)) * (f.draft ? 0.5 : 1);
@@ -204,6 +209,23 @@ export class Renderer {
     c.setTransform(1, 0, 0, 1, 0, 0);
     this.hasField = items.length > 0;
     this.gl.upload(this.fieldTex, cv);
+    // mapa květ/stonek ve stejné geometrii
+    const pcv = this.partCv;
+    pcv.width = fw; pcv.height = fh;
+    const pctx = pcv.getContext('2d')!;
+    // průhledné pozadí: alfa = „tady je nějaká kytka“; mimo masky se barva stonku nepoužije
+    pctx.globalCompositeOperation = 'source-over';
+    pctx.clearRect(0, 0, fw, fh);
+    pctx.globalCompositeOperation = 'lighten';
+    pctx.imageSmoothingEnabled = true;
+    this.hasPart = items.length > 0 && items.every(it => it.pc);
+    for (const it of items) {
+      if (!it.pc) continue;
+      pctx.setTransform(new DOMMatrix().scale(fs).multiply(flowerMatrix(it.fo, it.a, W, H)));
+      pctx.drawImage(it.pc, 0, 0);
+    }
+    pctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.gl.upload(this.partTex, pcv);
   }
 
   // ---------- linka: geometrie ----------
@@ -360,7 +382,9 @@ export class Renderer {
       const v = new Float32Array(gw * gh);
       const seed = com.seed as number;
       for (let i = 0; i < gw * gh; i++) {
-        const sd = (d[i * 4] / 255 - 0.5) * 2 * RA + ex;
+        let sd0 = (d[i * 4] / 255 - 0.5) * 2 * RA;
+        if (sd0 < -0.85 * RA) sd0 = Math.min(sd0, -(1 - d[i * 4 + 2] / 255) * RF);
+        const sd = sd0 + ex;
         let cov = sd <= -so ? 0 : sd >= so ? 1 : smooth((sd + so) / (2 * so));
         if (bloomR < 1e5) {
           const far = (1 - d[i * 4 + 2] / 255) * RF;
@@ -398,23 +422,35 @@ export class Renderer {
 
   private composeText(f: FrameIn): boolean {
     const w = f.s.wish;
-    if (!w.on || !String(w.text).trim()) return false;
+    const wishOn = !!w.on && !!String(w.text).trim();
+    const sigOn = !!w.sigOn;
+    if (!wishOn && !sigOn) return false;
     const { W, H } = f;
     const prog = wishProgress(f.tl, f.t);
     const px = Math.min(W, H) / 1080;
     const fam = WISH_FONTS.find(x => x.v === w.font)?.css || 'serif';
     const size = (w.size as number) * px;
     const font = `${w.font === 'cormorant' ? '500 italic ' : w.font === 'manrope' ? '600 ' : ''}${size}px ${fam}`;
-    const ready = document.fonts.check(font, String(w.text));
+    const sigLines = signatureLines(w);
+    const sigFont = `800 ${(w.sigSize as number) * px}px "Manrope"`;
+    const ready = (!wishOn || document.fonts.check(font, String(w.text))) && (!sigOn || document.fonts.check(sigFont, sigLines.join('')));
     const key = `${W}x${H}|${JSON.stringify(w)}|${prog.toFixed(3)}|${ready}`;
     if (key === this.textKey) return true;
-    if (!ready) document.fonts.load(font, String(w.text)).then(() => { this.textKey = ''; });
+    if (!ready) {
+      Promise.all([wishOn ? document.fonts.load(font, String(w.text)) : null, sigOn ? document.fonts.load(sigFont, sigLines.join('')) : null, document.fonts.load(`600 12px "Manrope"`)])
+        .then(() => { this.textKey = ''; });
+    }
     this.textKey = key;
     const cv = this.textCv;
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
     const c = cv.getContext('2d')!;
     c.clearRect(0, 0, W, H);
-    drawWish(c, w, W, H, font, size, prog);
+    if (wishOn) drawWish(c, w, W, H, font, size, prog);
+    if (sigOn) {
+      const b = hexToRgb(f.s.bg.common.c1 as string);
+      const auto = 0.299 * b[0] + 0.587 * b[1] + 0.114 * b[2] > 0.5 ? '#1c1a1d' : '#ece8e0';
+      drawSignature(c, w, W, H, px, w.sigAutoC ? auto : (w.sigColor as string));
+    }
     this.gl.upload(this.textTex, cv, true);
     return true;
   }
@@ -503,6 +539,10 @@ export class Renderer {
       g.f(pr, 'u_idle', s.anim.idle as number);
       g.f(pr, 'u_bloom', bloomR);
       g.f(pr, 'u_hasField', this.hasField ? 1 : 0);
+      g.tex(pr, 'u_part', 5, this.partTex);
+      g.i(pr, 'u_mouseMode', ['ripple', 'pixel', 'blur', 'shatter'].indexOf(s.anim.mouseMode as string));
+      g.f(pr, 'u_mouseR', s.anim.mouseR as number);
+      g.f(pr, 'u_partOn', 0); g.f(pr, 'u_partShow', 0); g.f(pr, 'u_fOn', 0);
     };
     const swap = () => { const t = src; src = dst; dst = t; };
 
@@ -530,6 +570,21 @@ export class Renderer {
       common(pr, sep ? 1 : L.opacity, sep ? 'normal' : L.blend, sep ? this.empty : null);
       setParams(g, pr, COMMON[kind], L.common);
       setParams(g, pr, st.params, L.p[st.id]);
+      const cm = L.common;
+      if (kind !== 'bg' && this.hasPart) {
+        g.f(pr, 'u_partOn', cm.stemOn ? 1 : 0);
+        g.f(pr, 'u_partShow', cm.stemShow ? 1 : 0);
+        g.v3(pr, 'u_partC', hexToRgb(cm.stemC as string));
+        g.v3(pr, 'u_partRef', hexToRgb(cm.c1 as string));
+        g.f(pr, 'u_partMix', cm.stemMix as number);
+        g.f(pr, 'u_partThr', cm.stemThr as number);
+      }
+      g.f(pr, 'u_fOn', cm.fnOn ? 1 : 0);
+      g.f(pr, 'u_fAmt', cm.fnAmt as number);
+      g.f(pr, 'u_fScale', cm.fnScale as number);
+      g.f(pr, 'u_fOct', cm.fnOct as number);
+      g.f(pr, 'u_fWarp', cm.fnWarp as number);
+      g.f(pr, 'u_fSpeed', cm.fnSpeed as number);
       g.tex(pr, 'u_lineTex', 2, lineOk ? this.lineTex : this.empty);
       g.tex(pr, 'u_glowTex', 3, glowTex);
       g.f(pr, 'u_revealOn', revealOn ? 1 : 0);
@@ -633,6 +688,43 @@ function strokeReveal(c: CanvasRenderingContext2D, g: LineGeom, width: number, _
     }
   }
   c.stroke();
+}
+
+/** Podpis: „KVÍTÍ Z RUKY“ + „OD: … · PRO: …“ – písmem popisků nástroje (Manrope, verzálky, prostrkané). */
+export function signatureLines(w: Params): string[] {
+  const from = String(w.sigFrom || '').trim(), to = String(w.sigTo || '').trim();
+  const second = [from && `od: ${from}`, to && `pro: ${to}`].filter(Boolean).join('   ·   ');
+  return second ? ['Kvítí z ruky', second] : ['Kvítí z ruky'];
+}
+
+export function drawSignature(c: CanvasRenderingContext2D, w: Params, W: number, H: number, px: number, color: string) {
+  const lines = signatureLines(w).map(s => s.toLocaleUpperCase('cs'));
+  const s1 = (w.sigSize as number) * px, s2 = s1 * 0.82;
+  const m = Math.min(W, H) * 0.045;
+  const corner = String(w.sigCorner || 'bl');
+  const right = corner[1] === 'r', bottom = corner[0] === 'b';
+  c.save();
+  c.fillStyle = color;
+  c.textBaseline = 'alphabetic';
+  c.textAlign = right ? 'right' : 'left';
+  const ls = (sz: number) => `${(sz * 0.18).toFixed(2)}px`;
+  const gap = s1 * 0.55;
+  // y účaří obou řádků
+  const h = lines.length > 1 ? s1 + gap + s2 : s1;
+  const top = bottom ? H - m - h : m;
+  const x = right ? W - m : m;
+  const cx = c as CanvasRenderingContext2D & { letterSpacing?: string };
+  cx.font = `800 ${s1}px "Manrope"`;
+  cx.letterSpacing = ls(s1);
+  // prostrkání přidá mezeru i za poslední znak → u zarovnání vpravo ji kompenzuj
+  c.fillText(lines[0], x + (right ? s1 * 0.18 : 0), top + s1 * 0.8);
+  if (lines[1]) {
+    cx.font = `600 ${s2}px "Manrope"`;
+    cx.letterSpacing = ls(s2 * 0.8);
+    c.globalAlpha = 0.85;
+    c.fillText(lines[1], x + (right ? s2 * 0.144 : 0), top + s1 + gap + s2 * 0.8);
+  }
+  c.restore();
 }
 
 /** Přání s animací (po písmenech / psací stroj / fade). */
