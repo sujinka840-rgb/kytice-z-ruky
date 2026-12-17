@@ -527,8 +527,11 @@ async function doExportWebm() {
 async function shareUrl(): Promise<{ url: string; reduced: boolean; bytes: number }> {
   const s = store.get();
   const enc = await encode(s, customsOf(s, assets));
-  // href místo origin: z file:// je origin "null"
-  const url = location.href.split(/[?#]/)[0] + '#k=' + enc.code;
+  // Odkaz vždy míří na veřejnou verzi na GitHubu, i když appka běží z disku nebo z localhostu.
+  const PUBLIC = 'https://sujinka840-rgb.github.io/kytice-z-ruky/';
+  const here = location.href.split(/[?#]/)[0];
+  const base = location.protocol === 'https:' && !/localhost|127\.0\.0\.1/.test(location.host) ? here : PUBLIC;
+  const url = base + '#k=' + enc.code;
   return { url, reduced: enc.reduced, bytes: enc.bytes };
 }
 async function copyLink() {
