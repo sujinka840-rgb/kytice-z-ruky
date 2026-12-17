@@ -1,12 +1,12 @@
 // Krátké odkazy: zakódovaná kytice se uloží do Supabase a do odkazu jde jen krátké ID (#s=...).
 // URL a "anon/publishable" klíč jsou veřejné z principu – co smí, hlídají pravidla (RLS) v databázi.
-const SUPABASE_URL = '';  // např. https://abcdefgh.supabase.co
-const SUPABASE_KEY = '';  // anon / publishable key
+const SUPABASE_URL = 'https://xezuhlmzjhojqchraogr.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_FHbcPcxfwDk1_5l3uOXlKg_OI6W0-Gw'; // publishable = veřejný
 const TABLE = 'kytice';
 
 export const shortEnabled = () => !!(SUPABASE_URL && SUPABASE_KEY);
 
-const headers = () => ({ apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json' });
+const headers = () => ({ apikey: SUPABASE_KEY, 'Content-Type': 'application/json' });
 
 function randomId(n = 8): string {
   const abc = 'abcdefghijkmnpqrstuvwxyz23456789'; // bez 0/o/1/l, ať se to dá i opsat
