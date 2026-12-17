@@ -9,6 +9,7 @@ import { h, chips } from './ui/controls';
 import { PRESETS, applyPreset, variation } from './presets';
 import { buildTimeline, Timeline } from './anim';
 import { encode, decode, customsOf } from './share/codec';
+import { shortEnabled, saveShort, loadShort } from './share/short';
 import { exportPng, exportWebm, copyImage, exportSize } from './export/export';
 import { STYLES, COMMON } from './layers/registry';
 import { defaults, vary } from './schema';
@@ -524,20 +525,27 @@ async function doExportWebm() {
   } catch (e) { toast('Video selhalo: ' + (e as Error).message, 4000); }
   recording = null;
 }
-async function shareUrl(): Promise<{ url: string; reduced: boolean; bytes: number }> {
+async function shareUrl(): Promise<{ url: string; reduced: boolean; bytes: number; short: boolean }> {
   const s = store.get();
   const enc = await encode(s, customsOf(s, assets));
   // Odkaz vždy míří na veřejnou verzi na GitHubu, i když appka běží z disku nebo z localhostu.
   const PUBLIC = 'https://sujinka840-rgb.github.io/kytice-z-ruky/';
   const here = location.href.split(/[?#]/)[0];
   const base = location.protocol === 'https:' && !/localhost|127\.0\.0\.1/.test(location.host) ? here : PUBLIC;
+  if (shortEnabled()) {
+    try {
+      const id = await saveShort(enc.code);
+      return { url: base + '#s=' + id, reduced: enc.reduced, bytes: enc.bytes, short: true };
+    } catch (e) { console.warn('Krátký odkaz selhal, dávám dlouhý', e); }
+  }
   const url = base + '#k=' + enc.code;
-  return { url, reduced: enc.reduced, bytes: enc.bytes };
+  return { url, reduced: enc.reduced, bytes: enc.bytes, short: false };
 }
 async function copyLink() {
   try {
-    const { url, reduced, bytes } = await shareUrl();
+    const { url, reduced, bytes, short } = await shareUrl();
     await navigator.clipboard.writeText(url);
+    if (short) { toast('Krátký odkaz zkopírován', 3500); return; }
     toast(`Odkaz zkopírován · ${(bytes / 1024).toFixed(1)} KB${reduced ? ' · tahy zjednodušené, aby se vešly' : ''}`, 3500);
   } catch (e) { toast('Odkaz se nepodařilo zkopírovat: ' + (e as Error).message, 4000); }
 }
@@ -710,9 +718,10 @@ async function boot() {
   }
   const hash = location.hash;
   let gift = false;
-  if (hash.startsWith('#k=')) {
+  if (hash.startsWith('#k=') || hash.startsWith('#s=')) {
     try {
-      const s = await loadEncoded(hash.slice(3));
+      const code = hash.startsWith('#s=') ? await loadShort(hash.slice(3)) : hash.slice(3);
+      const s = await loadEncoded(code);
       store.replace(s, false);
       gift = true;
     } catch (e) { toast('Odkaz se nepodařilo přečíst: ' + (e as Error).message, 5000); }
@@ -738,7 +747,7 @@ async function boot() {
   layout();
   requestAnimationFrame(loop);
   // vložený odkaz do téže karty (změní se jen hash) → načíst znovu
-  window.addEventListener('hashchange', () => { if (location.hash.startsWith('#k=')) location.reload(); });
+  window.addEventListener('hashchange', () => { if (/^#[ks]=/.test(location.hash)) location.reload(); });
   document.fonts.ready.then(() => { dirty = true; });
   // pro ladění / screenshoty
   (window as unknown as Record<string, unknown>).__kytice = { store, assets, app, play, applyPreset: app.applyPreset, shareUrl, setMode, uploadFile, renderer,
