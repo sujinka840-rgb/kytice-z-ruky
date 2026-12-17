@@ -12,6 +12,10 @@ export const PRESETS: { key: string; name: string; hidden?: boolean }[] = [
   { key: 'squares', name: 'Hortenzie' },
   { key: 'lav', name: 'Levandule' },
   { key: 'krokus', name: 'Krokus' },
+  { key: 'sedmi', name: 'Sedmikráska' },
+  { key: 'astra', name: 'Astra' },
+  { key: 'sasanka', name: 'Sasanka' },
+  { key: 'tulipan', name: 'Tulipán' },
 ];
 // Masky jsou vložené jako data URL: build je pak jeden soubor a funguje i otevřený z disku (file://).
 const MASKS = import.meta.glob('./flowers/*_m.png', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>;
