@@ -5,7 +5,7 @@ import { ANIM_DEFS, WISH_DEFS, ASPECTS } from '../state';
 import { PRESETS as FLOWER_PRESETS, presetUrl, Assets, Asset } from '../assets';
 import { STYLES, COMMON, FX, LAYER_LABEL } from '../layers/registry';
 import { BLENDS, LayerKind } from '../layers/types';
-import { PRESETS } from '../presets';
+import { PRESETS, loadUserPresets } from '../presets';
 import type { ExtractOpts } from '../extract/types';
 import type { RangeDef } from '../schema';
 
@@ -29,6 +29,8 @@ export interface AppApi {
   variation(): void;
   randomLayer(kind: LayerKind): void;
   applyPreset(id: string): void;
+  saveUserPreset(): void;
+  deleteUserPreset(id: string): void;
   exportPng(mult: number): void;
   exportWebm(): void;
   copyLink(): void;
@@ -149,8 +151,22 @@ export function buildPanel(root: HTMLElement, app: AppApi) {
       b.addEventListener('click', () => app.applyPreset(p.id));
       grid.append(b);
     }
-    const body = h('div', {}, grid, btns([['Nová variace · Space', () => app.variation()]]));
-    root.append(section(app, 'presets', 'Presety', String(PRESETS.length), body));
+    const mine = loadUserPresets();
+    const body = h('div', {}, grid);
+    if (mine.length) {
+      const ug = h('div', { class: 'presets mine' });
+      for (const p of mine) {
+        const b = h('button', { type: 'button', class: app.activePreset === p.id ? 'on' : '', title: p.name }, p.name, h('small', {}, new Date(p.created).toLocaleDateString('cs-CZ')));
+        b.addEventListener('click', () => app.applyPreset(p.id));
+        const x = h('span', { class: 'del', title: 'Smazat preset', role: 'button' }, '×');
+        x.addEventListener('click', e => { e.stopPropagation(); app.deleteUserPreset(p.id); });
+        b.append(x);
+        ug.append(b);
+      }
+      body.append(h('p', { class: 'mine-h' }, 'Moje presety'), ug);
+    }
+    body.append(btns([['Nová variace · Space', () => app.variation()], ['Uložit jako preset', () => app.saveUserPreset()]]));
+    root.append(section(app, 'presets', 'Presety', String(PRESETS.length + mine.length), body));
   }
 
   // ---------- VRSTVY ----------

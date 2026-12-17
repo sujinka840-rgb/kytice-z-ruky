@@ -1,5 +1,5 @@
 // Hotové kombinace vrstev podle moodboardu.
-import { State, defaultState } from './state';
+import { State, defaultState, normalize } from './state';
 import type { Params } from './schema';
 import type { BlendMode, LayerKind } from './layers/types';
 import { FX } from './layers/registry';
@@ -138,4 +138,48 @@ export function variation(s: State, which: LayerKind[] = ['line', 'area', 'bg'],
   }
   for (const f of FX) if (o.fx[f.id].on) o.fx[f.id].p = vary(f.params, o.fx[f.id].p, r, amount * 0.7);
   return o;
+}
+
+// ---------- vlastní presety (uložené v prohlížeči) ----------
+export interface UserPreset {
+  id: string;
+  name: string;
+  created: number;
+  look: Pick<State, 'line' | 'area' | 'bg' | 'fx'> & { wishColor?: string };
+}
+const USER_KEY = 'kytice-user-presets';
+
+export function loadUserPresets(): UserPreset[] {
+  try {
+    const a = JSON.parse(localStorage.getItem(USER_KEY) || '[]');
+    return Array.isArray(a) ? a : [];
+  } catch { return []; }
+}
+function storeUserPresets(list: UserPreset[]) { localStorage.setItem(USER_KEY, JSON.stringify(list)); }
+
+/** uloží aktuální vzhled (vrstvy, efekty, barvu přání) pod jménem; stejné jméno přepíše */
+export function saveUserPreset(s: State, name: string): UserPreset {
+  const list = loadUserPresets();
+  const look = JSON.parse(JSON.stringify({ line: s.line, area: s.area, bg: s.bg, fx: s.fx, wishColor: s.wish.color }));
+  const old = list.find(p => p.name.toLowerCase() === name.toLowerCase());
+  const p: UserPreset = { id: old?.id || 'u:' + Date.now().toString(36), name, created: Date.now(), look };
+  storeUserPresets(old ? list.map(x => (x.id === old.id ? p : x)) : [...list, p]);
+  return p;
+}
+export function deleteUserPreset(id: string) { storeUserPresets(loadUserPresets().filter(p => p.id !== id)); }
+
+/** použij vlastní preset: jako applyPreset – kytky a text přání zůstanou */
+export function applyUserPreset(s: State, p: UserPreset): State {
+  const d = defaultState();
+  const o: State = JSON.parse(JSON.stringify(s));
+  for (const kind of ['line', 'area', 'bg'] as LayerKind[]) {
+    const L = JSON.parse(JSON.stringify(p.look[kind]));
+    o[kind] = { ...d[kind], ...L, p: { ...d[kind].p, ...(L.p || {}) }, common: { ...d[kind].common, ...(L.common || {}) } };
+  }
+  for (const f of FX) {
+    const v = p.look.fx?.[f.id];
+    o.fx[f.id] = { on: !!v?.on, p: { ...defaults(f.params), ...(v?.p || {}) } };
+  }
+  if (p.look.wishColor) o.wish.color = p.look.wishColor;
+  return normalize(o);
 }

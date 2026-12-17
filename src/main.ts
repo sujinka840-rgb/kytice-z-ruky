@@ -6,7 +6,7 @@ import { Assets, DEFAULT_EXTRACT, PRESETS as FLOWER_PRESETS } from './assets';
 import { Renderer, flowerMatrix } from './render/renderer';
 import { buildPanel, AppApi } from './ui/panel';
 import { h, chips } from './ui/controls';
-import { PRESETS, applyPreset, variation } from './presets';
+import { PRESETS, applyPreset, variation, loadUserPresets, saveUserPreset, deleteUserPreset, applyUserPreset } from './presets';
 import { buildTimeline, Timeline } from './anim';
 import { encode, decode, customsOf } from './share/codec';
 import { shortEnabled, saveShort, loadShort } from './share/short';
@@ -104,12 +104,38 @@ const app: AppApi = {
   variation() { store.replace(variation(store.get())); app.activePreset = null; rebuild(); },
   randomLayer(kind) { randomLayer(kind); },
   applyPreset(id) {
-    const p = PRESETS.find(x => x.id === id);
-    if (!p) return;
-    store.replace(applyPreset(store.get(), p));
+    if (id.startsWith('u:')) {
+      const u = loadUserPresets().find(x => x.id === id);
+      if (!u) return;
+      store.replace(applyUserPreset(store.get(), u));
+    } else {
+      const p = PRESETS.find(x => x.id === id);
+      if (!p) return;
+      store.replace(applyPreset(store.get(), p));
+    }
     app.activePreset = id;
     rebuild();
     if (mode !== 'edit') play();
+  },
+  saveUserPreset() {
+    const n = loadUserPresets().length + 1;
+    const name = prompt('Název presetu:', 'Můj preset ' + n)?.trim();
+    if (!name) return;
+    const exists = loadUserPresets().some(p => p.name.toLowerCase() === name.toLowerCase());
+    if (exists && !confirm(`Preset „${name}“ už existuje. Přepsat?`)) return;
+    try {
+      const p = saveUserPreset(store.get(), name.slice(0, 40));
+      app.activePreset = p.id;
+      toast(`Preset „${p.name}“ uložen.`);
+    } catch { toast('Preset se nepodařilo uložit (plná paměť prohlížeče).', 4000); }
+    rebuild();
+  },
+  deleteUserPreset(id) {
+    const p = loadUserPresets().find(x => x.id === id);
+    if (!p || !confirm(`Smazat preset „${p.name}“?`)) return;
+    deleteUserPreset(id);
+    if (app.activePreset === id) app.activePreset = null;
+    rebuild();
   },
   exportPng: doExportPng,
   exportWebm: doExportWebm,

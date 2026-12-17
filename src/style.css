@@ -156,3 +156,7 @@ body:not(.light) .tile img { filter: invert(1); }
 
 body.kiosk #panel, body.gift #panel { display: none; }
 body.kiosk #app, body.gift #app { grid-template-columns: 1fr 0; }
+.mine-h { margin: 12px 0 6px; font: 700 10px/1.2 var(--ui); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.presets.mine button { position: relative; padding-right: 24px; overflow: hidden; text-overflow: ellipsis; }
+.presets.mine .del { position: absolute; top: 4px; right: 6px; font: 400 14px/1 var(--ui); opacity: .45; padding: 2px 3px; }
+.presets.mine .del:hover { opacity: 1; }
